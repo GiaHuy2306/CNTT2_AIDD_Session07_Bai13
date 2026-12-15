@@ -11,10 +11,11 @@ function formatDate(isoDate) {
   return `${weekday}, ${dd}/${mm}`;
 }
 
-export default function MyBookings({onBookRoom}) {
+export default function MyBookings({currentUser = 'Nam', colleagues = ['Nam', 'Hà', 'Lan', 'Minh', 'Tú'], onBookRoom}) {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const [confirmingId, setConfirmingId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -22,10 +23,23 @@ export default function MyBookings({onBookRoom}) {
   const [editStartTime, setEditStartTime] = useState('');
   const [editEndTime, setEditEndTime] = useState('');
   const [editError, setEditError] = useState('');
+  const [transferringId, setTransferringId] = useState(null);
+  const [transferTo, setTransferTo] = useState('');
+  const [transferSavingId, setTransferSavingId] = useState(null);
+  const [transferError, setTransferError] = useState('');
+
+  const availableColleagues = colleagues.filter((name) => name !== currentUser);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/bookings?owner=Nam')
+    setLoading(true);
+    setError('');
+    setSuccessMessage('');
+    setConfirmingId(null);
+    setEditingId(null);
+    setTransferringId(null);
+    setTransferError('');
+    fetch(`/api/bookings?owner=${encodeURIComponent(currentUser)}`)
       .then((response) => {
         if (!response.ok) throw new Error('Không tải được danh sách lịch');
         return response.json();
@@ -45,7 +59,7 @@ export default function MyBookings({onBookRoom}) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUser]);
 
   const cancelBooking = async (id) => {
     setCancellingId(id);
@@ -67,6 +81,8 @@ export default function MyBookings({onBookRoom}) {
 
   const startEditing = (booking) => {
     setConfirmingId(null);
+    setTransferringId(null);
+    setTransferError('');
     setEditingId(booking.id);
     setEditStartTime(booking.startTime);
     setEditEndTime(booking.endTime);
@@ -76,6 +92,49 @@ export default function MyBookings({onBookRoom}) {
   const cancelEditing = () => {
     setEditingId(null);
     setEditError('');
+  };
+
+  const startTransferring = (booking) => {
+    setConfirmingId(null);
+    setEditingId(null);
+    setEditError('');
+    setSuccessMessage('');
+    setTransferringId(booking.id);
+    setTransferTo(availableColleagues[0] || '');
+    setTransferError('');
+  };
+
+  const cancelTransferring = () => {
+    setTransferringId(null);
+    setTransferError('');
+  };
+
+  const submitTransfer = async (event, id) => {
+    event.preventDefault();
+    if (!transferTo) {
+      setTransferError('Vui lòng chọn đồng nghiệp hợp lệ.');
+      return;
+    }
+    setTransferSavingId(id);
+    setTransferError('');
+    try {
+      const response = await fetch(`/api/bookings/${id}/transfer`, {
+        method: 'PATCH',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({toOwner: transferTo}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || 'Không thể chuyển lịch');
+      }
+      setBookings((prev) => prev.filter((item) => item.id !== id));
+      setTransferringId(null);
+      setSuccessMessage(`Đã chuyển lịch cho ${transferTo}`);
+    } catch (err) {
+      setTransferError(err.message);
+    } finally {
+      setTransferSavingId(null);
+    }
   };
 
   const saveTimeChange = async (event, id) => {
@@ -120,6 +179,7 @@ export default function MyBookings({onBookRoom}) {
   return (
     <section className="my-bookings">
       {error && <p className="error-text">{error}</p>}
+      {successMessage && <p className="success-text">{successMessage}</p>}
       {bookings.length === 0 ? (
         <div className="empty-state">
           <p>Bạn chưa có lịch đặt phòng nào.</p>
@@ -132,6 +192,7 @@ export default function MyBookings({onBookRoom}) {
           {bookings.map((booking) => {
             const isEditing = editingId === booking.id;
             const isConfirming = confirmingId === booking.id;
+            const isTransferring = transferringId === booking.id;
 
             return (
               <article key={booking.id} className="booking-card">
@@ -142,6 +203,11 @@ export default function MyBookings({onBookRoom}) {
                     <p className="booking-time">
                       {formatDate(booking.date)} · {booking.startTime}–{booking.endTime}
                     </p>
+                    {booking.transferredFrom && (
+                      <p className="booking-transferred-badge">
+                        Được chuyển từ {booking.transferredFrom}
+                      </p>
+                    )}
                   </div>
                   <div className="booking-actions">
                     {isConfirming ? (
@@ -164,8 +230,16 @@ export default function MyBookings({onBookRoom}) {
                         </button>
                       </>
                     ) : (
-                      !isEditing && (
+                      !isEditing &&
+                      !isTransferring && (
                         <>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => startTransferring(booking)}
+                          >
+                            Chuyển lịch
+                          </button>
                           <button
                             type="button"
                             className="btn-secondary"
@@ -179,6 +253,8 @@ export default function MyBookings({onBookRoom}) {
                             onClick={() => {
                               setEditingId(null);
                               setEditError('');
+                              setTransferringId(null);
+                              setTransferError('');
                               setConfirmingId(booking.id);
                             }}
                           >
@@ -189,6 +265,40 @@ export default function MyBookings({onBookRoom}) {
                     )}
                   </div>
                 </div>
+                {isTransferring && (
+                  <form className="booking-edit-form" onSubmit={(event) => submitTransfer(event, booking.id)}>
+                    <div className="booking-edit-fields">
+                      <label>
+                        Chuyển cho
+                        <select
+                          aria-label="Chọn đồng nghiệp nhận lịch"
+                          value={transferTo}
+                          onChange={(event) => setTransferTo(event.target.value)}
+                        >
+                          {availableColleagues.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {transferError && <p className="booking-edit-error">{transferError}</p>}
+                    <div className="booking-edit-actions">
+                      <button type="submit" className="btn-primary" disabled={transferSavingId === booking.id}>
+                        Xác nhận chuyển
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={transferSavingId === booking.id}
+                        onClick={cancelTransferring}
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </form>
+                )}
                 {isEditing && (
                   <form className="booking-edit-form" onSubmit={(event) => saveTimeChange(event, booking.id)}>
                     <div className="booking-edit-fields">

@@ -12,9 +12,12 @@ const readJson = async (request) => {
   return JSON.parse(raw);
 };
 
+const COLLEAGUES = ['Nam', 'Hà', 'Lan', 'Minh', 'Tú'];
+
 const BOOKING_SELECT = `
   SELECT b.id, b.room_id AS roomId, r.name AS roomName, b.owner, b.title,
-         b.date, b.start_time AS startTime, b.end_time AS endTime
+         b.date, b.start_time AS startTime, b.end_time AS endTime,
+         b.transferred_from AS transferredFrom
   FROM bookings b
   JOIN rooms r ON r.id = b.room_id
 `;
@@ -23,6 +26,9 @@ createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (request.method === 'GET' && url.pathname === '/api/rooms') {
     return send(response, 200, db.prepare('SELECT * FROM rooms').all());
+  }
+  if (request.method === 'GET' && url.pathname === '/api/colleagues') {
+    return send(response, 200, COLLEAGUES);
   }
   if (request.method === 'GET' && url.pathname === '/api/bookings') {
     const owner = url.searchParams.get('owner');
@@ -101,6 +107,56 @@ createServer(async (request, response) => {
       const inserted = db
         .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
         .run(existing.room_id, existing.owner, existing.title, existing.date, startTime, endTime);
+      newId = Number(inserted.lastInsertRowid);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
+    return send(response, 200, {ok: true, booking});
+  }
+  const transferMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/transfer$/);
+  if (request.method === 'PATCH' && transferMatch) {
+    const id = Number(transferMatch[1]);
+    let body;
+    try {
+      body = await readJson(request);
+    } catch {
+      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    }
+    const toOwner = typeof body?.toOwner === 'string' ? body.toOwner.trim() : '';
+    if (!toOwner || !COLLEAGUES.includes(toOwner)) {
+      return send(response, 400, {error: 'Vui lòng chọn đồng nghiệp hợp lệ'});
+    }
+    const existing = db
+      .prepare('SELECT id, room_id, owner, title, date, start_time, end_time FROM bookings WHERE id = ? AND cancelled_at IS NULL')
+      .get(id);
+    if (!existing) {
+      return send(response, 404, {error: 'Không tìm thấy'});
+    }
+    if (toOwner === existing.owner) {
+      return send(response, 400, {error: 'Không thể chuyển lịch cho chính bạn'});
+    }
+    const clash = db
+      .prepare('SELECT id FROM bookings WHERE owner = ? AND date = ? AND cancelled_at IS NULL AND start_time < ? AND end_time > ?')
+      .get(toOwner, existing.date, existing.end_time, existing.start_time);
+    if (clash) {
+      return send(response, 409, {error: 'Đồng nghiệp này đã có lịch họp trùng giờ'});
+    }
+    let newId;
+    db.exec('BEGIN');
+    try {
+      const updated = db
+        .prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL')
+        .run(new Date().toISOString(), id);
+      if (updated.changes === 0) {
+        db.exec('ROLLBACK');
+        return send(response, 404, {error: 'Không tìm thấy'});
+      }
+      const inserted = db
+        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time, transferred_from) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(existing.room_id, toOwner, existing.title, existing.date, existing.start_time, existing.end_time, existing.owner);
       newId = Number(inserted.lastInsertRowid);
       db.exec('COMMIT');
     } catch (err) {

@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react';
 
-const empty = {roomId: '1', owner: 'Nam', title: '', date: '2026-12-16', startTime: '09:00', endTime: '10:00'};
+const empty = {roomId: '1', title: '', date: '2026-12-16', startTime: '09:00', endTime: '10:00'};
 
-export default function BookingForm({initialRoomId}) {
+export default function BookingForm({initialRoomId, currentUser = 'Nam'}) {
   const [rooms, setRooms] = useState([]);
   const [form, setForm] = useState({...empty, roomId: initialRoomId ? String(initialRoomId) : empty.roomId});
   const [message, setMessage] = useState('');
@@ -15,7 +15,11 @@ export default function BookingForm({initialRoomId}) {
 
   const submit = async (event) => {
     event.preventDefault();
-    const response = await fetch('/api/bookings', {method: 'POST', body: JSON.stringify(form)});
+    const response = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({...form, owner: currentUser}),
+    });
     const result = await response.json();
     setMessage(response.ok ? 'Đã đặt phòng' : result.error);
   };

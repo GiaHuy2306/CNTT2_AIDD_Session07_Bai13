@@ -8,13 +8,16 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS bookings (
     id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id), owner TEXT NOT NULL,
     title TEXT NOT NULL, date TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
-    cancelled_at TEXT
+    cancelled_at TEXT, transferred_from TEXT
   );
 `);
 
 const columns = db.prepare('PRAGMA table_info(bookings)').all();
 if (!columns.some((col) => col.name === 'cancelled_at')) {
   db.exec('ALTER TABLE bookings ADD COLUMN cancelled_at TEXT');
+}
+if (!columns.some((col) => col.name === 'transferred_from')) {
+  db.exec('ALTER TABLE bookings ADD COLUMN transferred_from TEXT');
 }
 
 if (db.prepare('SELECT COUNT(*) AS total FROM rooms').get().total === 0) {
